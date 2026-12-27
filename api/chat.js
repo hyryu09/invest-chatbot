@@ -1,8 +1,9 @@
 // /api/chat : 질문을 받아서, 아래 "자료"를 근거로 Gemini가 답하게 하는 서버 코드예요.
 // API 키는 여기에 적지 않아요. Vercel 환경변수 GEMINI_API_KEY 에서 읽어 와요.
 
-// 앞에 있는 모델부터 써 보고, 한도 초과 등으로 안 되면 다음 모델로 넘어가요.
-const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash"];
+// 가볍고 빠른 모델부터 써 보고, 안 되거나 15초 넘게 걸리면 다음 모델로 넘어가요.
+const MODELS = ["gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"];
+const WAIT_MS = 15000;
 
 // ===== 챗봇이 볼 자료 (바꾸고 싶으면 이 부분만 고치면 돼요) =====
 const MATERIAL = `
@@ -111,6 +112,7 @@ module.exports = async (req, res) => {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         body: payload,
+        signal: AbortSignal.timeout(WAIT_MS),
       });
       status = r.status;
       const data = await r.json().catch(() => ({}));
@@ -120,13 +122,15 @@ module.exports = async (req, res) => {
         if (answer) return res.status(200).json({ answer });
       }
       console.error("Gemini 오류", model, r.status, data.error?.message || data.candidates?.[0]?.finishReason || "");
-      if (r.status === 400 || r.status === 401 || r.status === 403) break; // 키 문제는 모델을 바꿔도 같아요
+      if (r.status === 401 || r.status === 403) break; // 키 문제는 모델을 바꿔도 같아요
     } catch (e) {
+      status = e.name === "TimeoutError" ? 504 : 0;
       console.error("연결 오류", model, e.message);
     }
   }
 
   if (status === 429) return res.status(429).json({ error: "무료 사용 한도를 넘었어요. 잠시 뒤에 다시 물어봐 주세요." });
   if ([400, 401, 403].includes(status)) return res.status(502).json({ error: `API 키나 요청에 문제가 있어요. (Gemini ${status})` });
+  if (status === 504) return res.status(504).json({ error: "Gemini가 너무 느려서 답을 받지 못했어요. 잠시 뒤에 다시 물어봐 주세요." });
   return res.status(502).json({ error: `지금은 답을 가져오지 못했어요. 다시 시도해 주세요. (Gemini ${status || "연결 실패"})` });
 };
