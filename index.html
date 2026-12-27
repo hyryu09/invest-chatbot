@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>내 투자 노트 챗봇</title>
+<style>
+  :root{--bg:#eff1f6;--paper:#fff;--ink:#1c2333;--sub:#5a6377;--line:#d5dae5;--main:#2b4a8b;--mark:#ffe9c7}
+  *{box-sizing:border-box}
+  body{margin:0;height:100dvh;background:var(--bg);color:var(--ink);font:16px/1.65 system-ui,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+  main{max-width:720px;height:100%;margin:0 auto;display:flex;flex-direction:column;background:var(--paper);border-inline:1px solid var(--line)}
+  header{padding:18px 20px 14px;border-bottom:1px solid var(--line)}
+  h1{margin:0;font-size:20px;line-height:1.3}
+  header p{margin:4px 0 0;font-size:14px;color:var(--sub)}
+  #log{flex:1;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:14px}
+  .msg{max-width:88%;padding:10px 14px;border-radius:12px;white-space:pre-wrap}
+  .user{align-self:flex-end;background:var(--main);color:#fff}
+  .model{align-self:flex-start;background:var(--bg)}
+  .error{align-self:flex-start;background:#fdecea;color:#8a1f14}
+  .src{display:block;width:fit-content;margin-top:8px;padding:1px 8px;background:var(--mark);font-size:14px;border-radius:4px}
+  .copy{display:block;margin-top:8px;padding:4px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
+  details{margin-top:8px;font-size:14px}
+  summary{cursor:pointer;color:var(--main);font-weight:700;width:fit-content}
+  ol{margin:6px 0 0;padding-left:22px}
+  #chips{display:flex;flex-wrap:wrap;gap:8px;padding:0 20px 12px}
+  #chips button{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:8px;padding:8px 12px;font:inherit;font-size:14px;cursor:pointer}
+  #chips button:hover{border-color:var(--main)}
+  form{display:flex;gap:8px;padding:14px 20px 18px;border-top:1px solid var(--line)}
+  textarea{resize:none;max-height:140px;flex:1;min-width:0;padding:12px 14px;border:1px solid #9aa5bc;border-radius:10px;font:inherit;color:var(--ink);background:#fff}
+  form button{padding:0 20px;border:0;border-radius:10px;background:var(--main);color:#fff;font:inherit;font-weight:700;cursor:pointer;white-space:nowrap}
+  button:disabled{opacity:.5;cursor:default}
+  @media (max-width:560px){#chips{flex-wrap:nowrap;overflow-x:auto}#chips button{flex:none}}
+  :focus-visible{outline:3px solid #8fabe6;outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>내 투자 노트 챗봇</h1>
+    <p>내가 정한 원칙과 용어 노트로만 답해요. 종목 추천이나 주가 예측은 하지 않아요.</p>
+    <details>
+      <summary>내 투자 원칙 5가지</summary>
+      <ol>
+        <li>이해하지 못하는 기업에는 투자하지 않는다.</li>
+        <li>기업의 가치와 주가를 비교하고 안전마진을 확보한다.</li>
+        <li>수익보다 자산 보호와 리스크 관리를 우선한다.</li>
+        <li>감정이나 시장 분위기가 아닌 객관적인 근거로 판단한다.</li>
+        <li>모든 투자 판단을 기록하고 정기적으로 복기한다.</li>
+      </ol>
+    </details>
+  </header>
+  <div id="log" aria-live="polite">
+    <div class="msg model">헷갈리는 용어를 묻거나, 사고 싶은 종목과 이유를 적어 보세요. 종목은 점검표 7가지로 빈 곳을 찾아 줄게요.
+보유 금액 같은 개인정보는 적지 마세요.</div>
+  </div>
+  <div id="chips">
+    <button type="button">안전마진이 뭐야?</button>
+    <button type="button">금리가 오르면 채권 가격은 왜 떨어져?</button>
+    <button type="button">친구가 추천한 주식, 지금 사도 될까?</button>
+    <button type="button">내일 코스피 오를까?</button>
+  </div>
+  <form id="form">
+    <textarea id="q" rows="1" maxlength="1000" placeholder="질문을 입력하세요" aria-label="질문"></textarea>
+    <button id="send">보내기</button>
+  </form>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const history = [];
+  let busy = false;
+
+  function add(cls, text){
+    const el = document.createElement("div");
+    el.className = "msg " + cls;
+    el.textContent = text;
+    $("log").appendChild(el);
+    $("log").scrollTop = $("log").scrollHeight;
+    return el;
+  }
+  function setBusy(b){
+    busy = b;
+    document.querySelectorAll("button").forEach(x => x.disabled = b);
+  }
+  function showAnswer(el, text){
+    const m = text.match(/\n?\s*근거:\s*(.+)\s*$/);
+    el.textContent = m ? text.slice(0, m.index).trim() : text;
+    if(m){
+      const s = document.createElement("span");
+      s.className = "src";
+      s.textContent = "근거: " + m[1].trim();
+      el.appendChild(s);
+      const c = document.createElement("button");
+      c.type = "button";
+      c.className = "copy";
+      c.textContent = "복사해서 기록하기";
+      c.onclick = async () => {
+        try{ await navigator.clipboard.writeText(new Date().toLocaleDateString("ko-KR") + "\n" + text); c.textContent = "복사했어요"; }
+        catch(e){ c.textContent = "복사가 안 돼요. 글을 직접 선택해 주세요"; }
+      };
+      el.appendChild(c);
+    }
+    $("log").scrollTop = $("log").scrollHeight;
+  }
+  async function ask(question){
+    if(busy || !question) return;
+    setBusy(true);
+    add("user", question);
+    const el = add("model", "자료를 찾아보는 중...");
+    try{
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({question, history})
+      });
+      const data = await res.json().catch(() => ({}));
+      if(!res.ok) throw new Error(data.error || "챗봇 서버를 찾지 못했어요. (" + res.status + ")");
+      showAnswer(el, data.answer);
+      history.push({role:"user", text:question}, {role:"model", text:data.answer});
+    }catch(e){
+      el.className = "msg error";
+      el.textContent = e instanceof TypeError ? "인터넷 연결을 확인해 주세요." : e.message;
+    }
+    setBusy(false);
+    $("q").focus();
+  }
+  $("form").addEventListener("submit", e => {
+    e.preventDefault();
+    if(busy) return;
+    const q = $("q").value.trim();
+    $("q").value = "";
+    $("q").style.height = "";
+    ask(q);
+  });
+  // Enter 는 보내기, Shift+Enter 는 줄바꿈 (한글 입력 중에는 보내지 않아요)
+  $("q").addEventListener("keydown", e => {
+    if(e.key === "Enter" && !e.shiftKey && !e.isComposing){ e.preventDefault(); $("form").requestSubmit(); }
+  });
+  $("q").addEventListener("input", e => {
+    e.target.style.height = "auto";
+    e.target.style.height = e.target.scrollHeight + 2 + "px";
+  });
+  $("chips").addEventListener("click", e => { if(e.target.tagName === "BUTTON") ask(e.target.textContent); });
+</script>
+</body>
+</html>
